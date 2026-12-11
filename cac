@@ -1392,6 +1392,27 @@ if [[ -f "$_env_dir/persona" ]]; then
     export CAC_HIDE_DOCKER=1
 fi
 
+# Bun reads BUN_OPTIONS as whitespace-separated argv. The two-token form
+# "--preload <path>" breaks bun subcommands (e.g. `bun run build` prints usage
+# and exits 0, `bun test` / `bun install` fail with "Script not found"), so
+# inject the single-token "--require=<path>" (Bun's alias of --preload) instead.
+# A path containing whitespace is wrapped as one double-quoted token, which Bun
+# unquotes. Legacy "--preload <path>" entries inherited from older wrappers are
+# rewritten in place; any existing entry for the hook keeps its position.
+_cac_bun_inject() {
+    local _hook="$1" _where="$2"
+    local _tok="--require=$_hook" _cur="${BUN_OPTIONS:-}" _legacy="--preload $1"
+    if [[ "$_tok" == *[[:space:]]* ]]; then _tok="\"$_tok\""; fi
+    if [[ "$_cur" == *"$_legacy"* ]]; then
+        _cur="${_cur%%"$_legacy"*}$_tok${_cur#*"$_legacy"}"
+    fi
+    case "$_cur" in
+        *"${_hook##*/}"*) ;; # already injected, skip
+        *) if [[ "$_where" == prepend ]]; then _cur="$_tok $_cur"; else _cur="$_cur $_tok"; fi ;;
+    esac
+    export BUN_OPTIONS="$_cur"
+}
+
 # ── NS-level DNS interception ──
 # Use -r (readable) not -f (exists) — root-owned files with mode 600 exist but
 # can't be read by normal user, causing bun/node to crash silently.
@@ -1400,10 +1421,7 @@ if [[ -r "$CAC_DIR/cac-dns-guard.js" ]]; then
         *cac-dns-guard.js*) ;; # already injected, skip
         *) export NODE_OPTIONS="${NODE_OPTIONS:-} --require $CAC_DIR/cac-dns-guard.js" ;;
     esac
-    case "${BUN_OPTIONS:-}" in
-        *cac-dns-guard.js*) ;;
-        *) export BUN_OPTIONS="${BUN_OPTIONS:-} --preload $CAC_DIR/cac-dns-guard.js" ;;
-    esac
+    _cac_bun_inject "$CAC_DIR/cac-dns-guard.js" append
 fi
 # fallback layer: HOSTALIASES (gethostbyname level)
 [[ -r "$CAC_DIR/blocked_hosts" ]] && export HOSTALIASES="$CAC_DIR/blocked_hosts"
@@ -1439,10 +1457,7 @@ if [[ -r "$CAC_DIR/fingerprint-hook.js" ]]; then
         *fingerprint-hook.js*) ;;
         *) export NODE_OPTIONS="--require $CAC_DIR/fingerprint-hook.js ${NODE_OPTIONS:-}" ;;
     esac
-    case "${BUN_OPTIONS:-}" in
-        *fingerprint-hook.js*) ;;
-        *) export BUN_OPTIONS="--preload $CAC_DIR/fingerprint-hook.js ${BUN_OPTIONS:-}" ;;
-    esac
+    _cac_bun_inject "$CAC_DIR/fingerprint-hook.js" prepend
 fi
 
 # exec real claude — versioned binary or system fallback
