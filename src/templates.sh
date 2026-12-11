@@ -144,7 +144,14 @@ CLAUDEMD_EOF
 
 _write_wrapper() {
     mkdir -p "$CAC_DIR/bin"
-    cat > "$CAC_DIR/bin/claude" << 'WRAPPER_EOF'
+    # Running wrappers keep reading this script by offset after claude exits, so
+    # never rewrite it in place: build a temp file in the same directory, flush
+    # it, then rename it over the old one (running wrappers keep the old inode).
+    local _dst="$CAC_DIR/bin/claude" _tmp
+    _tmp=$(mktemp "$CAC_DIR/bin/.claude.XXXXXX")
+    # inherit mode bits of an existing wrapper (mktemp creates 0600)
+    if [[ -f "$_dst" ]]; then cp -p "$_dst" "$_tmp"; else chmod 755 "$_tmp"; fi
+    sed "s/__CAC_VER__/$CAC_VERSION/" > "$_tmp" << 'WRAPPER_EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 # CAC_WRAPPER_VER=__CAC_VER__
@@ -545,9 +552,10 @@ _ec=$?
 set -e
 exit "$_ec"
 WRAPPER_EOF
-    local _tmp="$CAC_DIR/bin/claude.tmp"
-    sed "s/__CAC_VER__/$CAC_VERSION/" "$CAC_DIR/bin/claude" > "$_tmp" && mv "$_tmp" "$CAC_DIR/bin/claude"
-    chmod +x "$CAC_DIR/bin/claude"
+    chmod u+x "$_tmp"
+    # flush data before the rename (GNU sync takes file args; BSD sync syncs all)
+    sync "$_tmp" 2>/dev/null || sync
+    mv -f "$_tmp" "$_dst"
 }
 
 _write_ioreg_shim() {

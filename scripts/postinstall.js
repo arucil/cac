@@ -49,7 +49,11 @@ if (home && fs.existsSync(wrapperPath)) {
       patched = patched.replace(buggyTrap, '');
     }
     if (patched !== wrapperContent) {
-      fs.writeFileSync(wrapperPath, patched);
+      // Write a sibling temp file and rename it: running wrappers read the old
+      // file by offset, so an in-place rewrite would corrupt them.
+      var tmpPath = wrapperPath + '.postinstall.' + process.pid;
+      fs.writeFileSync(tmpPath, patched, { mode: fs.statSync(wrapperPath).mode & 0o7777 });
+      fs.renameSync(tmpPath, wrapperPath);
     }
   } catch (e) {
     // Non-fatal
